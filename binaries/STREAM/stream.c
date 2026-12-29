@@ -557,121 +557,54 @@ void checkSTREAMresults ()
 #endif
 }
 
-#define VSETUP() asm volatile("vsetivli zero, 8, e32, m1, ta, ma")
-#define VLOAD(elem, vec) asm volatile("vle32.v "#vec", %1" : : "r"(&(elem)), "m"(elem))
-#define VSTORE(elem, vec) asm volatile("vse32.v "#vec", (%1)" : "=m"(elem) : "r"(&(elem)))
+#define VSETUP(vl, n) asm volatile("vsetvli %0, %1, e32, m1, ta, ma" : "=r"(vl) : "r"(n))
+#define VLOAD(elem, vec) asm volatile("vle32.v "#vec", (%0)" : : "r"(&(elem)) : #vec, "memory")
+#define VSTORE(elem, vec) asm volatile("vse32.v "#vec", (%0)" : : "r"(&(elem)) : "memory")
 #ifdef TUNED
 
 void tuned_STREAM_Copy()
 {
-	VSETUP();
-	ssize_t j;
-	for (j=0; j<STREAM_ARRAY_SIZE; j += 32) {
-		float* ap = &a[j];
-		float* cp = &c[j];
-
-		VLOAD(ap[ 0], v1);
-		VLOAD(ap[ 8], v2);
-		VLOAD(ap[16], v3);
-		VLOAD(ap[24], v4);
-
-		VSTORE(cp[ 0], v1);
-		VSTORE(cp[ 8], v2);
-		VSTORE(cp[16], v3);
-		VSTORE(cp[24], v4);
+	size_t vl;
+	for (ssize_t j = 0; j < STREAM_ARRAY_SIZE; j += (ssize_t)vl) {
+		VSETUP(vl, STREAM_ARRAY_SIZE - j);
+		VLOAD(a[j], v1);
+		VSTORE(c[j], v1);
 	}
 }
 
 void tuned_STREAM_Scale(STREAM_TYPE scalar)
 {
-	VSETUP();
-	ssize_t j;
-	for (j=0; j<STREAM_ARRAY_SIZE; j += 32) {
-	    //b[j] = scalar*c[j];
-
-		float* cp = &c[j];
-		VLOAD(cp[ 0], v1);
-		VLOAD(cp[ 8], v2);
-		VLOAD(cp[16], v3);
-		VLOAD(cp[24], v4);
-
-		asm volatile("vfmul.vf v1, v1, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v2, v2, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v3, v3, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v4, v4, %0" : : "f"(scalar));
-
-		float* bp = &b[j];
-		VSTORE(bp[ 0], v1);
-		VSTORE(bp[ 8], v2);
-		VSTORE(bp[16], v3);
-		VSTORE(bp[24], v4);
+	size_t vl;
+	for (ssize_t j = 0; j < STREAM_ARRAY_SIZE; j += (ssize_t)vl) {
+		VSETUP(vl, STREAM_ARRAY_SIZE - j);
+		VLOAD(c[j], v1);
+		asm volatile("vfmul.vf v1, v1, %0" : : "f"(scalar) : "v1");
+		VSTORE(b[j], v1);
 	}
 }
 
 void tuned_STREAM_Add()
 {
-	VSETUP();
-	ssize_t j;
-	for (j=0; j<STREAM_ARRAY_SIZE; j += 32) {
-		float* ap = &a[j];
-		float* bp = &b[j];
-
-		VLOAD(ap[ 0], v1);
-		VLOAD(ap[ 8], v2);
-		VLOAD(ap[16], v3);
-		VLOAD(ap[24], v4);
-		VLOAD(bp[ 0], v5);
-		VLOAD(bp[ 8], v6);
-		VLOAD(bp[16], v7);
-		VLOAD(bp[24], v8);
-
-		asm volatile("vfadd.vv v1, v1, v5");
-		asm volatile("vfadd.vv v2, v2, v6");
-		asm volatile("vfadd.vv v3, v3, v7");
-		asm volatile("vfadd.vv v4, v4, v8");
-
-		float* cp = &c[j];
-		VSTORE(cp[ 0], v1);
-		VSTORE(cp[ 8], v2);
-		VSTORE(cp[16], v3);
-		VSTORE(cp[24], v4);
+	size_t vl;
+	for (ssize_t j = 0; j < STREAM_ARRAY_SIZE; j += (ssize_t)vl) {
+		VSETUP(vl, STREAM_ARRAY_SIZE - j);
+		VLOAD(a[j], v1);
+		VLOAD(b[j], v5);
+		asm volatile("vfadd.vv v1, v1, v5" : : : "v1");
+		VSTORE(c[j], v1);
 	}
 }
 
 void tuned_STREAM_Triad(STREAM_TYPE scalar)
 {
-	VSETUP();
-	ssize_t j;
-	for (j=0; j<STREAM_ARRAY_SIZE; j += 32) {
-		float* bp = &b[j];
-		float* cp = &c[j];
-
-		VLOAD(cp[ 0], v5);
-		VLOAD(cp[ 8], v6);
-		VLOAD(cp[16], v7);
-		VLOAD(cp[24], v8);
-
-		VLOAD(bp[ 0], v1);
-		VLOAD(bp[ 8], v2);
-		VLOAD(bp[16], v3);
-		VLOAD(bp[24], v4);
-
-	    // a[j] = b[j]+scalar*c[j];
-		asm volatile("vfmul.vf v5, v5, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v6, v6, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v7, v7, %0" : : "f"(scalar));
-		asm volatile("vfmul.vf v8, v8, %0" : : "f"(scalar));
-
-		asm volatile("vfadd.vv v1, v1, v5");
-		asm volatile("vfadd.vv v2, v2, v6");
-		asm volatile("vfadd.vv v3, v3, v7");
-		asm volatile("vfadd.vv v4, v4, v8");
-
-		float* ap = &a[j];
-		VSTORE(ap[ 0], v1);
-		VSTORE(ap[ 8], v2);
-		VSTORE(ap[16], v3);
-		VSTORE(ap[24], v4);
+	size_t vl;
+	for (ssize_t j = 0; j < STREAM_ARRAY_SIZE; j += (ssize_t)vl) {
+		VSETUP(vl, STREAM_ARRAY_SIZE - j);
+		VLOAD(c[j], v5);
+		VLOAD(b[j], v1);
+		asm volatile("vfmul.vf v5, v5, %0" : : "f"(scalar) : "v5");
+		asm volatile("vfadd.vv v1, v1, v5" : : : "v1");
+		VSTORE(a[j], v1);
 	}
 }
 
